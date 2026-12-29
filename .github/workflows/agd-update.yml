@@ -15,9 +15,9 @@
 #
 
 # Keeps this repository's agentic setup up to date: weekly, it runs agd update and opens a pull request
-# with the changes. Adapted from https://zejnilovic.github.io/agd/guides/automatic-updates/ to the ABSA
-# PR rules (check-pr-requirements.yml): the pull request closes an issue, and its branch and title carry
-# the issue number.
+# with the changes. Adapted from https://zejnilovic.github.io/agd/guides/automatic-updates/. Like
+# Dependabot, it opens no issue: the pull request carries the `infrastructure` label, which
+# check-pr-requirements.yml skips.
 name: Update the agentic setup
 
 on:
@@ -38,12 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      issues: write
       pull-requests: write
     env:
       # A pinned agd release, and the SHA-256 of its agd file from the release's SHA256SUMS.
-      AGD_VERSION: 0.3.0
-      AGD_SHA256: 0a83043c533faea476e9f454eadf7ed693cf31296748f41540ab6321fc24978f
+      AGD_VERSION: 0.5.7
+      AGD_SHA256: 3b27dd19d3858bdc5f16ab8f700ba2d5c5b8a14336cc46aef03018c468530e60
       TITLE: Update the agentic setup
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,22 +70,32 @@ jobs:
           [ -n "$(git status --porcelain)" ] || exit 0
           version=$(awk '$1 == "source" && $2 == "agentic-defaults" { print $4 }' .agd.lock)
 
-          # One open issue carries the update until its pull request merges: reuse it, or open it.
-          issue=$(gh issue list --state open --json number,title \
-            --jq ".[] | select(.title == \"$TITLE\") | .number" | head -n 1)
-          if [ -z "$issue" ]; then
-            issue=$(gh issue create --title "$TITLE" \
-              --body 'A newer agentic-defaults release is out. The weekly `agd update` opens the pull request that closes this issue.')
-            issue=${issue##*/}
-          fi
-          branch="chore/$issue-agd-update"
+          branch="chore/agd-update"
+          gh label create infrastructure --description "Infrastructure update, skips PR requirement checks" \
+            --color 0E8A16 2> /dev/null || true
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
+          # Commit through the Git Data API: GitHub signs these commits, which the ruleset requires.
+          api="repos/$GITHUB_REPOSITORY/git"
           git add -A
-          git commit -q -m "#$issue: $TITLE" -m "$(cat "$RUNNER_TEMP/update.txt")"
-          git push -q --force origin "$branch"
+          entries=$(git diff --cached --no-renames --name-status -z | while IFS= read -r -d '' st && IFS= read -r -d '' path; do
+            if [ "$st" = D ]; then
+              jq -nc --arg p "$path" '{path: $p, mode: "100644", type: "blob", sha: null}'
+            else
+              mode=$(git ls-files -s -- "$path" | cut -d' ' -f1)
+              sha=$(base64 -w0 -- "$path" | jq -Rsc '{content: ., encoding: "base64"}' | gh api "$api/blobs" --input - --jq .sha)
+              jq -nc --arg p "$path" --arg m "$mode" --arg s "$sha" '{path: $p, mode: $m, type: "blob", sha: $s}'
+            fi
+          done | jq -sc .)
+          head_sha=$(git rev-parse HEAD)
+          tree=$(jq -nc --arg b "$(git rev-parse 'HEAD^{tree}')" --argjson t "$entries" '{base_tree: $b, tree: $t}' \
+            | gh api "$api/trees" --input - --jq .sha)
+          commit=$(jq -nc --arg m "$TITLE"$'\n\n'"$(cat "$RUNNER_TEMP/update.txt")" --arg t "$tree" --arg p "$head_sha" \
+            '{message: $m, tree: $t, parents: [$p]}' | gh api "$api/commits" --input - --jq .sha)
+          if gh api "$api/ref/heads/$branch" > /dev/null 2>&1; then
+            gh api -X PATCH "$api/refs/heads/$branch" -f sha="$commit" -F force=true > /dev/null
+          else
+            gh api "$api/refs" -f ref="refs/heads/$branch" -f sha="$commit" > /dev/null
+          fi
           {
             echo '## Overview'
             echo "The weekly \`agd update\` moved the agentic setup to agentic-defaults $version. Read the changes before you merge: they are instructions for agents."
@@ -101,13 +110,11 @@ jobs:
             echo
             echo '## Release Notes'
             echo "- Updates the agentic setup to agentic-defaults $version."
-            echo
-            echo '## Related'
-            echo "Closes #$issue"
           } > "$RUNNER_TEMP/body.md"
           pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --body-file "$RUNNER_TEMP/body.md"
           else
-            gh pr create --head "$branch" --title "#$issue: $TITLE" --body-file "$RUNNER_TEMP/body.md"
+            gh pr create --head "$branch" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md" \
+              --label infrastructure
           fi
