@@ -23,7 +23,7 @@ CI workflows, pull request checks, issue and pull request templates, Dependabot 
 - `check-pr-requirements.yml`: issue number in the title and the branch name, the `## Overview`, `## Release Notes`
   and `## Related` sections, a closing issue reference, target `master`, `support/*` or `release/*`. The rules for
   people are in `CONTRIBUTING.md`. Skipped on pull requests Dependabot opened (by the pull request's author, not
-  `github.actor`).
+  `github.actor`) and on those labelled `infrastructure` (the `agd-update.yml` pull request).
 - `check_pr_release_notes.yml`: a `## Release Notes` section; the labels `no RN` and `pr:no-release-notes` skip it.
 - `link-check.yml`: lychee over the Markdown files.
 - A pull request opened with `GITHUB_TOKEN` (for example by `agd-update.yml`) starts no workflows: edit it, or close
@@ -32,6 +32,7 @@ CI workflows, pull request checks, issue and pull request templates, Dependabot 
 ## Other workflows
 
 - `test.yml`: the quality gate above, skipped when no Python-related file changed.
-- `agd-update.yml`: every Monday, `agd update`; when an update is due, it opens a `chore/<n>-agd-update` pull request.
+- `agd-update.yml`: every Monday, `agd update`; when an update is due, it opens a pull request from the fixed branch `chore/agd-update` through
+  `peter-evans/create-pull-request` with `sign-commits` (the ruleset requires signed commits), labelled `infrastructure`.
 - `release_draft.yml`: manual release draft (`DEVELOPER.md` § Releasing).
 - `aquasec-night-scan.yml`: nightly security scan.
