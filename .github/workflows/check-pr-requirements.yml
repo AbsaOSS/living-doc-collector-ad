@@ -20,8 +20,11 @@ jobs:
     name: PR Requirements
     # Dependabot cannot meet these rules (issue-number title, template sections, closing reference, ticket branch).
     # Checks the pull request's author, not github.actor, so a person pushing to or labelling its branch keeps the skip.
+    # Infrastructure updates (the agd update pull request) opt out with the `infrastructure` label.
     # A job skipped by `if` reports success, so a required check still passes.
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    if: >-
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !contains(github.event.pull_request.labels.*.name, 'infrastructure')
     runs-on: ubuntu-latest
     steps:
       - name: Check PR requirements
